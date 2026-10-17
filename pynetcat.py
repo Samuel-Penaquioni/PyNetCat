@@ -379,8 +379,17 @@ class PyNetCat:
     def __init__(self, args, buffer=None):
         self.args = args
         self.buffer = buffer
-        self.socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+
+        socket_type = socket.SOCK_DGRAM if self.args.udp else socket.SOCK_STREAM
+        self.socket = socket.socket(socket.AF_INET, socket_type)
         self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+
+        if self.args.broadcast:
+            try:
+                self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            except Exception as e:
+                print(f"[!] Error setting broadcast option: {e}")
+
 
     def run(self):
         if self.args.discover:
@@ -495,39 +504,69 @@ class PyNetCat:
                     )
 
     def send(self):
-        self.socket.connect((self.args.target, self.args.port))
-        if self.buffer:
-            self.socket.send(self.buffer)
+        if self.args.udp:
+           target_addr = (self.args.target, self.args.port)
+           if self.buffer:
+               self.socket.sendto(self.buffer, target_addr)
+           try:
+               while True:
+                   try:
+                       msg = input('> ')
+                       if msg:
+                           self.socket.sendto((msg + '\n').encode(), target_addr)
+                   except EOFError:
+                       break
+           except KeyboardInterrupt:
+               print('\nUser terminated.')
+               self.socket.close()
+               sys.exit()
 
-        try:
-            while True:
-                recv_len = 1
-                response = ''
-                while recv_len:
-                    data = self.socket.recv(4096)
-                    recv_len = len(data)
-                    response += data.decode()
-                    if recv_len < 4096:
-                        break
-                if response:
-                    print(response)
-                    buffer = input('> ')
-                    buffer += '\n'
-                    self.socket.send(buffer.encode())
-        except KeyboardInterrupt:
-            print('User terminated.')
-            self.socket.close()
-            sys.exit()
+
+        else:
+            self.socket.connect((self.args.target, self.args.port))
+            if self.buffer:
+                self.socket.send(self.buffer)
+
+            try:
+                while True:
+                    recv_len = 1
+                    response = ''
+                    while recv_len:
+                        data = self.socket.recv(4096)
+                        recv_len = len(data)
+                        response += data.decode()
+                        if recv_len < 4096:
+                            break
+                    if response:
+                        print(response)
+                        buffer = input('> ')
+                        buffer += '\n'
+                        self.socket.send(buffer.encode())
+            except KeyboardInterrupt:
+                print('User terminated.')
+                self.socket.close()
+                sys.exit()
 
     def listen(self):
         self.socket.bind((self.args.target, self.args.port))
-        self.socket.listen(5)
-        while True:
-            client_socket, _ = self.socket.accept()
-            client_thread = threading.Thread(
-                target=self.handle, args=(client_socket,)
-            )
-            client_thread.start()
+        if self.args.udp:
+            try:
+                while True:
+                    data, addr = self.socket.recvfrom(4096)
+                    if data:
+                        print(f"[UDP from {addr[0]}:{addr[1]}] {data.decode(errors='ignore').strip()}")
+            except KeyboardInterrupt:
+                print('\nUser terminated.')
+                self.socket.close()
+                sys.exit()
+        else:
+            self.socket.listen(5)
+            while True:
+                client_socket, _ = self.socket.accept()
+                client_thread = threading.Thread(
+                    target=self.handle, args=(client_socket,)
+                )
+                client_thread.start()
 
     def handle(self, client_socket):
         if self.args.execute:
@@ -552,7 +591,7 @@ class PyNetCat:
             cmd_buffer = b''
             while True:
                 try:
-                    client_socket.send(b'BHP: #> ')
+                    client_socket.send(b'#> ')
                     while '\n' not in cmd_buffer.decode():
                         cmd_buffer += client_socket.recv(64)
                     response = execute(cmd_buffer.decode())
@@ -584,6 +623,22 @@ if __name__ == '__main__':
     parser.add_argument('-s', '--scan', action='store_true', help='scan common ports')
     parser.add_argument('-t', '--target', default='192.168.1.203', help='specified IP')
     parser.add_argument('-u', '--upload', help='upload file')
+    parser.add_argument('-b', '--broadcast', action='store_true', help='allow broadcasts')
+    parser.add_argument('-g', '--gateway', help='source routing gateway') #Without Implementation
+    parser.add_argument('-G', '--pointer', type=int, help='source routing pointer') #Without Implementation
+    parser.add_argument('-i', '--interval', type=float, help='delay interval') #Without Implementation
+    parser.add_argument('-k', '--keepalive',action='store_true', help='enable socket keepalive') #Without Implementation
+    parser.add_argument('-n', '--numeric', action='store_true', help='disable DNS resolution') #Without Implementation
+    parser.add_argument('-o', '--hexdump', help='hex dump output file') #Without Implementation
+    parser.add_argument('-q', '--quit_after', type=int, help='quit after EOF delay') #Without Implementation
+    parser.add_argument('--source', dest='source_addr', help='local source address') #Without Implementation
+    parser.add_argument('-T', '--tos', type=int, help='set IP Type Of Service') #Without Implementation
+    parser.add_argument('--telnet', action='store_true', help='answer TELNET negotiation') #Without Implementation
+    parser.add_argument('--udp', action='store_true', help='UDP mode')
+    parser.add_argument('-v', '--verbose', action='count', default=0, help='increase verbosity') #Without Implementation
+    parser.add_argument('-w', '--timeout', type=int, help='connection timeout') #Without Implementation
+    parser.add_argument('-C', '--crlf', action='store_true', help='send CRLF line endings') #Without Implementation
+    parser.add_argument('-z', '--zero_io', action='store_true', help='zero-I/O mode (port scanning)') #Without Implementation
     args = parser.parse_args()
     if args.listen or args.scan or args.discover:
         buffer = ''
