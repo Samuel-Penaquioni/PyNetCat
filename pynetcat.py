@@ -132,69 +132,45 @@ COMMON_PORTS = {
         9200: "Elasticsearch",
         9418: "Git",
         27017: "MongoDB"
-
     }
+
 
 def execute(cmd):
     cmd = cmd.strip()
     if not cmd:
         return None
     output = subprocess.check_output(shlex.split(cmd), stderr=subprocess.STDOUT)
-
     return output.decode()
 
 
 def scan_port(host, port):
     try:
-        sock = socket.socket(
-            socket.AF_INET,
-            socket.SOCK_STREAM
-        )
-
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.settimeout(1)
-
-        result = sock.connect_ex(
-            (host, port)
-        )
-
+        result = sock.connect_ex((host, port))
         sock.close()
-
         if result == 0:
             return port
-
         return None
-
     except Exception:
         return None
 
 
 def get_banner(host, port):
-
     try:
-        sock = socket.socket(
-            socket.AF_INET,
-            socket.SOCK_STREAM
-        )
-
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.settimeout(3)
-
         sock.connect((host, port))
 
         try:
             banner = sock.recv(1024)
-
             if banner:
                 sock.close()
-
-                return banner.decode(
-                    errors='ignore'
-                ).strip()
-
-        except:
+                return banner.decode(errors='ignore').strip()
+        except Exception:
             pass
 
         try:
-
             if port in (80, 8080):
                 sock.send(b'HEAD / HTTP/1.0\r\n\r\n')
             elif port == 443:
@@ -208,24 +184,16 @@ def get_banner(host, port):
                 sock.send(b'\r\n')
 
             banner = sock.recv(1024)
-
             sock.close()
-
             if banner:
-                return banner.decode(
-                    errors='ignore'
-                ).strip()
-
-        except:
+                return banner.decode(errors='ignore').strip()
+        except Exception:
             pass
 
         sock.close()
-
         return 'Banner Unavailable'
-
     except Exception:
         return 'Banner Unavailable'
-
 
 
 def get_arp_table():
@@ -245,14 +213,13 @@ def get_arp_table():
                 ip = ip_match.group(0)
                 mac = mac_match.group(0).replace('-', ':').lower()
 
-
                 if not ip.startswith('224.') and not ip.startswith('239.') and ip != '255.255.255.255':
                     arp_hosts[ip] = mac
-
     except Exception as e:
         print(f"Error reading ARP table: {e}")
 
     return arp_hosts
+
 
 def check_port(ip, port):
     try:
@@ -266,16 +233,14 @@ def check_port(ip, port):
         pass
     return None
 
+
 def port_scan_targets(target_ips, common_ports):
     results = {ip: [] for ip in target_ips}
     tasks = [(ip, port) for ip in target_ips for port in common_ports.keys()]
 
     print(f"[*] Scanning doors in {len(target_ips)} active host(s)...")
     with ThreadPoolExecutor(max_workers=200) as executor:
-        futures = {
-            executor.submit(check_port, ip, port): (ip, port)
-            for ip, port in tasks
-        }
+        futures = {executor.submit(check_port, ip, port): (ip, port) for ip, port in tasks}
 
         for future in as_completed(futures):
             ip, port = futures[future]
@@ -297,34 +262,21 @@ def tcp_discovery(network, common_ports):
     except ValueError:
         ips = [network]
 
-
     tasks = [(ip, port) for ip in ips for port in common_ports.keys()]
 
-
     with ThreadPoolExecutor(max_workers=500) as executor:
-
-
-        futures = {
-            executor.submit(check_port, ip, port): (ip, port)
-            for ip, port in tasks
-        }
-
+        futures = {executor.submit(check_port, ip, port): (ip, port) for ip, port in tasks}
 
         for future in as_completed(futures):
             ip, port = futures[future]
-
             try:
                 open_port = future.result()
-
                 if open_port:
-
                     if ip not in tcp_hosts:
                         tcp_hosts[ip] = {
                             "ip": ip,
                             "method": "TCP"
                         }
-
-
             except Exception:
                 pass
 
@@ -335,11 +287,7 @@ def ping_host(ip):
     param = '-n' if platform.system().lower() == 'windows' else '-c'
     command = ['ping', param, '1', str(ip)]
     try:
-        response = subprocess.call(
-            command,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL
-        )
+        response = subprocess.call(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return response == 0
     except Exception:
         return False
@@ -354,10 +302,7 @@ def ping_discovery(network):
 
     print("[*] Running Ping Discovery...")
     with ThreadPoolExecutor(max_workers=200) as executor:
-        futures = {
-            executor.submit(ping_host, str(ip)): str(ip)
-            for ip in net.hosts()
-        }
+        futures = {executor.submit(ping_host, str(ip)): str(ip) for ip in net.hosts()}
 
         for future in as_completed(futures):
             ip = futures[future]
@@ -374,22 +319,48 @@ def ping_discovery(network):
 
     return hosts
 
+
 class PyNetCat:
 
     def __init__(self, args, buffer=None):
         self.args = args
         self.buffer = buffer
 
-        socket_type = socket.SOCK_DGRAM if self.args.udp else socket.SOCK_STREAM
-        self.socket = socket.socket(socket.AF_INET, socket_type)
+        sock_type = socket.SOCK_DGRAM if self.args.udp else socket.SOCK_STREAM
+        self.socket = socket.socket(socket.AF_INET, sock_type)
         self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 
         if self.args.broadcast:
             try:
                 self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
             except Exception as e:
-                print(f"[!] Error setting broadcast option: {e}")
+                print(f"[!] Warning: Unable to enable the broadcast socket: {e}")
 
+        if self.args.gateway:
+            self._configure_source_routing()
+
+    def _configure_source_routing(self):
+        gateways = [gw.strip() for gw in self.args.gateway.split(',') if gw.strip()]
+        if len(gateways) > 8:
+            print("[!] Warning: The IPv4 header supports a maximum of 8 gateways. Using the first 8.")
+            gateways = gateways[:8]
+
+        try:
+            packed_ips = b''
+            for gw in gateways:
+                resolved_ip = socket.gethostbyname(gw)
+                packed_ips += socket.inet_aton(resolved_ip)
+
+            opt_len = 3 + len(packed_ips)
+            pointer = self.args.pointer if getattr(self.args, 'pointer', None) else 4
+            ip_options = bytes([0x01, 0x83, opt_len, pointer]) + packed_ips
+
+            self.socket.setsockopt(socket.IPPROTO_IP, socket.IP_OPTIONS, ip_options)
+            print(f"[*] Source routing configured via gateway(s): {', '.join(gateways)}")
+        except socket.gaierror as e:
+            print(f"[!] Error resolving gateway '{self.args.gateway}': {e}")
+        except Exception as e:
+            print(f"[!] Warning: Unable to apply source routing (-g): {e}")
 
     def run(self):
         if self.args.discover:
@@ -407,10 +378,8 @@ class PyNetCat:
 
         hosts = {}
 
-
         ping_hosts = ping_discovery(network)
         hosts.update(ping_hosts)
-
 
         arp_table = get_arp_table()
         for ip, mac in arp_table.items():
@@ -425,7 +394,6 @@ class PyNetCat:
                     "method": ["ARP"]
                 }
 
-
         if hosts:
             active_ips = list(hosts.keys())
             open_ports_by_ip = port_scan_targets(active_ips, COMMON_PORTS)
@@ -436,17 +404,14 @@ class PyNetCat:
                     if "TCP" not in hosts[ip]["method"]:
                         hosts[ip]["method"].append("TCP")
 
-
         updated_arp = get_arp_table()
         for ip, mac in updated_arp.items():
             if ip in hosts and hosts[ip]["mac"] == "-":
                 hosts[ip]["mac"] = mac
 
-
         print("\n" + "=" * 80)
         print(f"{'IP ADDRESS':<16} {'MAC ADDRESS':<20} {'OPEN DOORS':<20} {'METHODS'}")
         print("=" * 80)
-
 
         sorted_hosts = sorted(hosts.values(), key=lambda h: ipaddress.ip_address(h["ip"]))
 
@@ -464,64 +429,43 @@ class PyNetCat:
 
     def scan_common_ports(self):
         host = self.args.target
-
         print(f'\nScanning {host}...\n')
 
-        with ThreadPoolExecutor(
-                max_workers=100
-        ) as executor:
-
-            futures = [
-                executor.submit(
-                    scan_port,
-                    host,
-                    port
-                )
-                for port in COMMON_PORTS
-            ]
+        with ThreadPoolExecutor(max_workers=100) as executor:
+            futures = [executor.submit(scan_port, host, port) for port in COMMON_PORTS]
 
             for future in futures:
-
                 port = future.result()
-
                 if port:
-
                     banner = get_banner(host, port)
-
+                    banner_server = banner
                     for line in banner.splitlines():
                         if line.lower().startswith('server:'):
                             banner_server = line
-                        else:
-                            banner_server = banner
+                            break
 
-                    service = COMMON_PORTS.get(
-                        port,
-                        "UNKNOWN"
-                    )
-
-                    print(
-                        f'[OPEN] {port:<5} {service} - {banner_server}'
-                    )
+                    service = COMMON_PORTS.get(port, "UNKNOWN")
+                    print(f'[OPEN] {port:<5} {service} - {banner_server}')
 
     def send(self):
         if self.args.udp:
-           target_addr = (self.args.target, self.args.port)
-           if self.buffer:
-               self.socket.sendto(self.buffer, target_addr)
-           try:
-               while True:
-                   try:
-                       msg = input('> ')
-                       if msg:
-                           self.socket.sendto((msg + '\n').encode(), target_addr)
-                   except EOFError:
-                       break
-           except KeyboardInterrupt:
-               print('\nUser terminated.')
-               self.socket.close()
-               sys.exit()
+            target_addr = (self.args.target, self.args.port)
+            if self.buffer:
+                self.socket.sendto(self.buffer, target_addr)
 
-
+            try:
+                print(f"[*] Sending UDP packets to {self.args.target}:{self.args.port}. Press Ctrl+C to exit..")
+                while True:
+                    try:
+                        msg = input('> ')
+                        if msg:
+                            self.socket.sendto((msg + '\n').encode(), target_addr)
+                    except EOFError:
+                        break
+            except KeyboardInterrupt:
+                print('\nUser terminated.')
+                self.socket.close()
+                sys.exit()
         else:
             self.socket.connect((self.args.target, self.args.port))
             if self.buffer:
@@ -549,7 +493,9 @@ class PyNetCat:
 
     def listen(self):
         self.socket.bind((self.args.target, self.args.port))
+
         if self.args.udp:
+            print(f"[*] Listening for UDP/Broadcast on {self.args.target}:{self.args.port}...")
             try:
                 while True:
                     data, addr = self.socket.recvfrom(4096)
@@ -563,9 +509,7 @@ class PyNetCat:
             self.socket.listen(5)
             while True:
                 client_socket, _ = self.socket.accept()
-                client_thread = threading.Thread(
-                    target=self.handle, args=(client_socket,)
-                )
+                client_thread = threading.Thread(target=self.handle, args=(client_socket,))
                 client_thread.start()
 
     def handle(self, client_socket):
@@ -591,7 +535,7 @@ class PyNetCat:
             cmd_buffer = b''
             while True:
                 try:
-                    client_socket.send(b'#> ')
+                    client_socket.send(b'BHP: #> ')
                     while '\n' not in cmd_buffer.decode():
                         cmd_buffer += client_socket.recv(64)
                     response = execute(cmd_buffer.decode())
@@ -602,7 +546,7 @@ class PyNetCat:
                     print(f'Server Killed {e}')
                     self.socket.close()
                     sys.exit()
-        
+
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(
@@ -611,9 +555,10 @@ if __name__ == '__main__':
         epilog=textwrap.dedent('''Example:
             pynetcat.py -t 192.168.1.108 -p 5555 -l -c # command shell
             pynetcat.py -t 192.168.1.108 -p 5555 -l -u=mytest.txt # upload to file
-            pynetcat.py -t 192.168.1.108 -p 5555 -l -e=\"cat /etc/passwd\" # execute command
+            pynetcat.py -t 192.168.1.108 -p 5555 -l -e="cat /etc/passwd" # execute command
             echo 'ABC' | ./pynetcat.py -t 192.168.1.108 -p 135 # echo text to server port 135
             pynetcat.py -t 192.168.1.108 -p 5555 # connect to server
+            pynetcat.py -t 192.168.1.108 -p 5555 -g 192.168.1.1 # connect via source routing gateway
         '''))
     parser.add_argument('-c', '--command', action='store_true', help='command shell')
     parser.add_argument("-d", "--discover", help="discover hosts in network")
@@ -624,10 +569,10 @@ if __name__ == '__main__':
     parser.add_argument('-t', '--target', default='192.168.1.203', help='specified IP')
     parser.add_argument('-u', '--upload', help='upload file')
     parser.add_argument('-b', '--broadcast', action='store_true', help='allow broadcasts')
-    parser.add_argument('-g', '--gateway', help='source routing gateway') #Without Implementation
+    parser.add_argument('-g', '--gateway', help='source routing gateway (comma-separated for multiple hops)')
     parser.add_argument('-G', '--pointer', type=int, help='source routing pointer') #Without Implementation
     parser.add_argument('-i', '--interval', type=float, help='delay interval') #Without Implementation
-    parser.add_argument('-k', '--keepalive',action='store_true', help='enable socket keepalive') #Without Implementation
+    parser.add_argument('-k', '--keepalive', action='store_true', help='enable socket keepalive') #Without Implementation
     parser.add_argument('-n', '--numeric', action='store_true', help='disable DNS resolution') #Without Implementation
     parser.add_argument('-o', '--hexdump', help='hex dump output file') #Without Implementation
     parser.add_argument('-q', '--quit_after', type=int, help='quit after EOF delay') #Without Implementation
@@ -640,6 +585,7 @@ if __name__ == '__main__':
     parser.add_argument('-C', '--crlf', action='store_true', help='send CRLF line endings') #Without Implementation
     parser.add_argument('-z', '--zero_io', action='store_true', help='zero-I/O mode (port scanning)') #Without Implementation
     args = parser.parse_args()
+
     if args.listen or args.scan or args.discover:
         buffer = ''
     else:
